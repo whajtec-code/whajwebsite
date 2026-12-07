@@ -1,0 +1,6 @@
+{
+  "name": "وهج — للحلول الرقمية وتطوير البرمجيات",
+  "description": "موقع وهج الإلكتروني للزوار ولوحة التحكم الإدارية المتكاملة لإدارة الخدمات والمشاريع والباقات وطلبات العملاء.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
