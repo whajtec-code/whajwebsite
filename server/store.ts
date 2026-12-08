@@ -1,10 +1,15 @@
 import fs from 'fs';
 import path from 'path';
-import type { WahjDatabase } from '../src/types.ts';
+import type { WahjDatabase } from '../src/types';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const BUNDLED_DATA_DIR = path.resolve(process.cwd(), 'data');
+const BUNDLED_DB_FILE = path.join(BUNDLED_DATA_DIR, 'wahj-db.json');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const DATA_DIR = IS_SERVERLESS ? '/tmp/wahj-data' : BUNDLED_DATA_DIR;
 const DB_FILE = path.join(DATA_DIR, 'wahj-db.json');
 export const CURRENT_SCHEMA_VERSION = 3;
+
+let memoryFallbackDb: WahjDatabase | null = null;
 
 export function createSeedDatabase(): WahjDatabase {
   return {
@@ -318,13 +323,30 @@ function ensureDataDir() {
 }
 
 export function readDatabase(): WahjDatabase {
-  ensureDataDir();
-  if (!fs.existsSync(DB_FILE)) {
-    const seed = createSeedDatabase();
-    writeDatabase(seed);
-    return seed;
+  if (memoryFallbackDb && IS_SERVERLESS && !fs.existsSync(DB_FILE)) {
+    return memoryFallbackDb;
   }
+
   try {
+    ensureDataDir();
+    if (!fs.existsSync(DB_FILE)) {
+      if (IS_SERVERLESS && fs.existsSync(BUNDLED_DB_FILE)) {
+        try {
+          const rawBundled = fs.readFileSync(BUNDLED_DB_FILE, 'utf-8');
+          const parsedBundled = JSON.parse(rawBundled) as Partial<WahjDatabase>;
+          if (parsedBundled.schemaVersion === CURRENT_SCHEMA_VERSION) {
+            writeDatabase(parsedBundled as WahjDatabase);
+            return parsedBundled as WahjDatabase;
+          }
+        } catch {
+          // Fall back to fresh seed
+        }
+      }
+      const seed = createSeedDatabase();
+      writeDatabase(seed);
+      return seed;
+    }
+
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<WahjDatabase>;
     if (parsed.schemaVersion !== CURRENT_SCHEMA_VERSION) {
@@ -332,17 +354,24 @@ export function readDatabase(): WahjDatabase {
       writeDatabase(seed);
       return seed;
     }
+    memoryFallbackDb = parsed as WahjDatabase;
     return parsed as WahjDatabase;
   } catch {
+    if (memoryFallbackDb) return memoryFallbackDb;
     const seed = createSeedDatabase();
-    writeDatabase(seed);
+    memoryFallbackDb = seed;
     return seed;
   }
 }
 
 export function writeDatabase(db: WahjDatabase): void {
-  ensureDataDir();
-  const tmpPath = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, DB_FILE);
+  memoryFallbackDb = db;
+  try {
+    ensureDataDir();
+    const tmpPath = `${DB_FILE}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
+    fs.renameSync(tmpPath, DB_FILE);
+  } catch {
+    // Keep in-memory fallback if filesystem is read-only
+  }
 }
